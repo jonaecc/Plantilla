@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Logo de ejemplo">
+  <rect width="128" height="128" rx="28" fill="#2f6fed"/>
+  <rect x="30" y="38" width="68" height="62" rx="9" fill="none" stroke="#fff" stroke-width="7"/>
+  <path d="M30 56h68M48 28v18M80 28v18" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+  <path d="M52 80l9 9 17-19" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

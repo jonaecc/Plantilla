@@ -1,0 +1,5 @@
+/* Generado por scripts/personalizar.mjs a partir del color de public/shared/negocio.mjs. No lo edites a mano. */
+:root{--bg:#edf2fc;--card:#ffffff;--tx:#141e34;--mu:#4f5b72;--ac:#2f6fed;--ac2:#d5e2fb;--bd:#cbd4e6;--off:#e1e6ef;--er:#c62828;color-scheme:light dark;
+  --ok:#1f8a3c;--warn-bg:#fff1c9;--warn-tx:#6b4a00}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1625;--card:#172136;--tx:#e9effb;--mu:#a4b1cc;--ac:#4b82ef;--ac2:#263759;--bd:#2e3c56;--off:#1f2b41;--er:#ff8a80;
+  --ok:#6fd49a;--warn-bg:#3d3212;--warn-tx:#ffd77a}}
