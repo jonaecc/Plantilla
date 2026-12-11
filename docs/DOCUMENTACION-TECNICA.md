@@ -11,6 +11,7 @@ public/
   js/booking.js         lógica de la reserva
   shared/negocio.mjs    LOS DATOS DE TU NEGOCIO (único archivo a editar)
   shared/rules.mjs      reglas compartidas: horarios, validación, seña, fechas (navegador y servidor)
+  core/                 login del panel y ayudas para armar pantallas (común a todas las plantillas; ver core/LEEME.md)
   admin/
     login.html          ingreso con clave
     index.html          panel (carga una sección por pantalla)
@@ -21,9 +22,10 @@ netlify/
   functions/admin.mjs   API del panel: /api/admin/*
   functions/mp-webhook.mjs  aviso de pagos de Mercado Pago: /api/mp/webhook
   functions/mp-oauth.mjs    vuelta de Mercado Pago al conectar una cuenta: /api/mp/oauth/callback
-  lib/                  handler (reserva), admin-handler, mp (cobro y verificación), mp-oauth (conexión de cuentas), mp-webhook, auth (sesión y bloqueo), data, metrics, stores, http
+  lib/                  handler (reserva), admin-handler, turno (todo el ciclo de vida del turno), mp (cobro y verificación), data, metrics, stores
+core/                 código común a todas las plantillas (ver core/LEEME.md): http, mail, totp (segundo paso), auth (sesión y bloqueo), mp-client, mp-oauth, mp-webhook, fotos y personalizar
+app.mjs               nombre interno de la plantilla (lo lee core/; no se cambia)
 test/                   pruebas automáticas (npm test)
-scripts/personalizar.mjs  arma la web con tu nombre, logo y color en cada deploy
 netlify.toml            configuración y cabeceras de seguridad
 ```
 
@@ -113,10 +115,11 @@ Para saber:
 ## Publicar en GitHub + Netlify
 
 1. Subí **todo el contenido de esta carpeta** a un repositorio de GitHub.
-2. En Netlify: **Add new project → Import a Git repository**. La configuración sale de `netlify.toml` (el deploy corre `node scripts/personalizar.mjs` y publica la carpeta `dist`).
+2. En Netlify: **Add new project → Import a Git repository**. La configuración sale de `netlify.toml` (el deploy corre `node core/personalizar.mjs` y publica la carpeta `dist`).
 3. Variables de entorno (**Project configuration → Environment variables**):
    - `ADMIN_TOKEN` = clave larga y única (mínimo 16 caracteres). Es la clave del panel.
    - `SESSION_SECRET` (opcional) = otro texto largo para firmar las sesiones. Si no está, se usa la clave del panel.
+   - `ADMIN_2FA` (opcional, solo emergencias) = `off` apaga el segundo paso si se pierde el celular.
    - `MP_CLIENT_ID` y `MP_CLIENT_SECRET` (aplicación compartida de Mercado Pago, cada negocio conecta su cuenta) **o** `MP_ACCESS_TOKEN` (cuenta propia). Ver *Seña*.
    - `SITE_URL` (opcional) = dirección pública del sitio, si usás dominio propio.
    - `RESEND_API_KEY` (opcional) y `MAIL_FROM` (opcional) = para el aviso diario por correo. Ver *Aviso diario por correo*.
@@ -144,6 +147,7 @@ Para el panel local definí `ADMIN_TOKEN` (en un archivo `.env` o al ejecutar el
 
 - **Sesión real:** cookie `HttpOnly`, `Secure`, `SameSite=Strict`, válida 12 horas y solo enviada a `/api/admin`. Cambiar la clave cierra todas las sesiones.
 - **Bloqueo por intentos:** tras 5 claves incorrectas, 15 minutos de bloqueo que se duplican en cada nueva tanda (máximo 24 h). Es por red/dispositivo, no por cuenta, para que nadie pueda dejar afuera a la dueña. Mensaje de error genérico.
+- **Segundo paso con app autenticadora (opcional):** en **Ajustes → Seguridad al ingresar** se activa con Google Authenticator (o similar). Después del login hace falta un código de 6 números que cambia cada 30 segundos (estándar TOTP, `core/totp.mjs`, sin dependencias). Un código no sirve dos veces, los códigos mal escritos cuentan para el bloqueo (por conexión y en total) y activarlo o desactivarlo cierra las demás sesiones abiertas. La clave del segundo paso se guarda en el servidor (almacén `config`, clave `twofa`) y nunca llega al navegador después de activarlo. **Si se pierde el celular:** en Netlify cargá `ADMIN_2FA` = `off`, volvé a publicar y se entra solo con la clave; después se vuelve a activar.
 - **Protección CSRF:** los cambios exigen un encabezado propio además de la cookie `SameSite`.
 - El servidor valida todo (servicio, día, horario, nombre, WhatsApp, ajustes); el navegador no es de confiar.
 - Reserva atómica: si dos personas eligen el mismo horario a la vez, una sola gana. Lo mismo al reprogramar.
@@ -153,6 +157,16 @@ Para el panel local definí `ADMIN_TOKEN` (en un archivo `.env` o al ejecutar el
 - Campo trampa anti-bots, límite de tamaño en las peticiones y 40 peticiones por minuto por visitante.
 - Tope de 4 turnos por día desde la misma red/dispositivo (se guarda un hash, no la IP). Se cambia con `MAX_PER_IP_PER_DAY` en `netlify/lib/handler.mjs`.
 - Horarios en hora de Argentina, sin depender del reloj del celular.
+
+## Cosas que pasan a la vez
+
+- Todo el ciclo de vida del turno está en `netlify/lib/turno.mjs`. En esta plantilla el horario (`fecha_HHMM`) es a la vez la llave del turno: liberar un horario es borrar esa llave, y Netlify Blobs no permite borrar "solo si sigue igual". Por eso se libera con `freeSlot`: primero se escribe una marca única con escritura condicional, se vuelve a leer para confirmar que la marca es la propia y recién ahí se borra.
+- Los cambios sobre un turno vivo (avisos, estado, seña, recordado) se guardan con escritura condicional (etag, `updateTurno`): si en el medio entró un pago o tocó otra pestaña, se vuelve a leer y se decide de nuevo.
+- Cancelar y reprogramar son de dos tiempos (primero se marca el turno, después se archiva o se copia al horario nuevo y se libera el viejo) y se pueden terminar si se cortan a la mitad. Solo quien logra la marca libera, así que nunca se libera dos veces ni queda el turno en dos horarios. Por eso, si se repite una acción sobre un horario que ya se movió o canceló, el segundo intento recibe "ya no existe" (404).
+- El panel puede mandar el campo opcional `created` (cuándo se hizo el turno): si la pantalla estaba vieja y en ese horario ahora hay otra reserva, la acción no la toca.
+- Un pago de Mercado Pago se aplica con la misma lógica: dos avisos a la vez no confirman dos veces y un segundo pago distinto sobre un turno ya pagado queda para devolver.
+- Antes de ocupar un horario (reserva de la web, turno a mano, reprogramar) se liberan los turnos con seña vencida.
+- Lo mismo vale para el tope de turnos por red (`takeSlot`), las notas de clientas y Ajustes (la pantalla manda la versión que abrió; si cambió, el servidor avisa en vez de pisar). Las pruebas están en `test/carreras.test.mjs`.
 
 ## Límites conocidos de la beta
 

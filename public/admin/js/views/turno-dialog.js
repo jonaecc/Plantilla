@@ -13,7 +13,7 @@ export function openTurno(t, { cfg, onChange }) {
   if (t.status === "bloqueado") {
     return openDialog("Horario bloqueado", (close) => [
       h("p", { text: `${fechaLarga(t.date)} a las ${t.time} hs no se puede reservar.` }),
-      h("button", { class: "btn btn--primary", type: "button", text: "Liberar horario", onclick: () => run(api.turno(t.id, "cancelar"), "Horario liberado", close, onChange) }),
+      h("button", { class: "btn btn--primary", type: "button", text: "Liberar horario", onclick: () => run(api.turno(t, "cancelar"), "Horario liberado", close, onChange) }),
     ]);
   }
 
@@ -45,7 +45,7 @@ export function openTurno(t, { cfg, onChange }) {
         dep.paid && mp ? null : h("button", {
           class: "btn btn--sm " + (dep.paid ? "btn--ghost" : esperandoMp ? "btn--ghost" : "btn--primary"), type: "button",
           text: dep.paid ? "Deshacer" : esperandoMp ? "Ya me pagó por otro medio" : "Marcar como recibida",
-          onclick: () => send(api.turno(t.id, "sena", { paid: !dep.paid }), dep.paid ? "Seña desmarcada" : "Seña recibida · turno confirmado"),
+          onclick: () => send(api.turno(t, "sena", { paid: !dep.paid }), dep.paid ? "Seña desmarcada" : "Seña recibida · turno confirmado"),
         })
       );
     }
@@ -67,14 +67,14 @@ export function openTurno(t, { cfg, onChange }) {
         h("button", {
           class: "btn btn--sm " + (t.status === e ? "" : "btn--ghost"), type: "button", "aria-pressed": String(t.status === e),
           text: STATUS_LABEL[e], disabled: t.status === e,
-          onclick: () => send(api.turno(t.id, "estado", { estado: e }), "Estado: " + STATUS_LABEL[e]),
+          onclick: () => send(api.turno(t, "estado", { estado: e }), "Estado: " + STATUS_LABEL[e]),
         })
       )
     );
 
     // WhatsApp
     const wa = h("div", { class: "btn-row" },
-      waBtn("Recordatorio", t.phone, mensajes.recordatorio(t, salon), () => { api.turno(t.id, "recordado").catch(() => {}); }),
+      waBtn("Recordatorio", t.phone, mensajes.recordatorio(t, salon), () => { api.turno(t, "recordado").catch(() => {}); }),
       waBtn("Confirmar turno", t.phone, mensajes.confirmacion(t, salon)),
       esperandoMp && dep.payUrl ? waBtn("Reenviar link de pago", t.phone, mensajes.pago(t, dep.payUrl)) : null,
       dep?.required && !dep.paid && !mp ? waBtn("Pedir la seña", t.phone, mensajes.sena(t, cfg)) : null,
@@ -95,7 +95,7 @@ export function openTurno(t, { cfg, onChange }) {
         cancelBox.replaceChildren(
           h("p", { text: "¿Cancelar este turno? El horario queda libre para otro cliente." }),
           h("div", { class: "btn-row" },
-            h("button", { class: "btn btn--danger", type: "button", text: "Sí, cancelar", onclick: () => send(api.turno(t.id, "cancelar"), "Turno cancelado") }),
+            h("button", { class: "btn btn--danger", type: "button", text: "Sí, cancelar", onclick: () => send(api.turno(t, "cancelar"), "Turno cancelado") }),
             h("button", { class: "btn btn--ghost", type: "button", text: "No, volver", onclick: () => cancelBox.replaceChildren(cancelBtn) })
           )
         );
@@ -129,7 +129,7 @@ function openReprogramar(box, t, cfg, close, onChange) {
       onclick: async () => {
         ok.disabled = true;
         try {
-          const r = await api.turno(t.id, "reprogramar", { date: daySel.value, time: timeSel.value });
+          const r = await api.turno(t, "reprogramar", { date: daySel.value, time: timeSel.value });
           toast("Turno movido");
           onChange();
           const href = waUrl(t.phone, mensajes.reprogramado(r.turno, cfg.salon));

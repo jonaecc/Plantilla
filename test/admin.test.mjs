@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAdminHandler } from "../netlify/lib/admin-handler.mjs";
 import { createHandler } from "../netlify/lib/handler.mjs";
-import { hasSession, makeCookie } from "../netlify/lib/auth.mjs";
+import { hasSession, makeCookie } from "../core/auth.mjs";
 import { DEFAULT_CONFIG } from "./fixture.mjs";
 import { addDays, bookableDays, todayAR } from "../public/shared/rules.mjs";
 import { fakeStores } from "./helpers.mjs";
@@ -175,7 +175,7 @@ test("asistió / no vino solo cuando ya llegó la hora del turno", async () => {
 test("carga manual y bloqueo de horario: ocupan el cupo y no cuentan como clientas", async () => {
   const { session, call, book, stores } = await setup();
   const cookie = await session();
-  const man = await call("POST", "turno-nuevo", { cookie, body: { service: "Kapping", name: "Sofi", phone: "2944999888", date: FUT, time: "11:00" } });
+  const man = await call("POST", "turno-nuevo", { cookie, body: { service: "Kapping", name: "Sofi", phone: "2944999888", date: FUT, time: "09:00" } });
   assert.equal(man.status, 201);
   assert.equal((await call("POST", "turno-nuevo", { cookie, body: { bloquear: true, date: FUT, time: "13:00" } })).status, 201);
   assert.equal((await book(FUT, "13:00")).status, 409); // bloqueado para el público

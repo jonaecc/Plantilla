@@ -156,3 +156,5 @@ body.login{display:grid;place-items:center;min-height:100dvh;padding:16px}
 .login-card .btn{margin-top:4px}
 .ok-note{color:var(--ok);margin:0 0 10px}
 .copy-code{display:block;word-break:break-all;background:var(--ac2);border-radius:8px;padding:8px 10px;font-size:13px;user-select:all}
+.pasos{margin:0 0 10px;padding-left:20px;display:grid;gap:6px}
+.mini{font-size:13px;color:var(--mu)}

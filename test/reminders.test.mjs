@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAdminHandler } from "../netlify/lib/admin-handler.mjs";
-import { MAIL_ERRORS, makeMailer } from "../netlify/lib/mail.mjs";
+import { MAIL_ERRORS, makeMailer } from "../core/mail.mjs";
 import { arHour, buildReminderEmail, runDailyReminder } from "../netlify/lib/reminders.mjs";
 import { DEFAULT_CONFIG } from "./fixture.mjs";
 import { addDays, normalizeConfig, todayAR } from "../public/shared/rules.mjs";
