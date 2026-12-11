@@ -6,7 +6,33 @@ export async function loadConfig(stores) {
   const raw = await stores.config.get("settings", { type: "json" });
   return normalizeConfig(raw ?? DEFAULT_CONFIG).config;
 }
-export const saveConfig = (stores, cfg) => stores.config.setJSON("settings", cfg);
+// "Versión" de los ajustes guardados (el etag): la pantalla de Ajustes la manda al guardar, y si otra persona (u otra pestaña)
+// guardó en el medio, el servidor avisa en vez de pisar sus cambios. "0" = todavía no hay ajustes guardados.
+export async function configVersion(stores) {
+  const cur = await stores.config.getWithMetadata("settings", { type: "json" });
+  return cur?.etag ?? "0";
+}
+// Con version: guarda solo si los ajustes siguen en esa versión (devuelve { ok: false } si cambiaron). Sin version: guarda siempre.
+export async function saveConfig(stores, cfg, { version } = {}) {
+  if (version == null) {
+    await stores.config.setJSON("settings", cfg);
+    return { ok: true, version: await configVersion(stores) };
+  }
+  const res = version === "0"
+    ? await stores.config.setJSON("settings", cfg, { onlyIfNew: true })
+    : await stores.config.setJSON("settings", cfg, { onlyIfMatch: version });
+  return res.modified ? { ok: true, version: res.etag ?? (await configVersion(stores)) } : { ok: false };
+}
+
+export const OCUPADO = "Hay mucha actividad en este momento. Probá de nuevo en unos segundos.";
+export const pausa = (i) => new Promise((ok) => setTimeout(ok, 15 + Math.random() * 40 * (i + 1))); // espera antes de reintentar
+
+// El turno que ocupa un horario, tal cual está guardado, con su "versión" (etag): sirve para guardar solo si nadie lo cambió
+// mientras tanto (onlyIfMatch). Devuelve { rec, etag } o null.
+export async function findTurno(stores, id) {
+  const cur = await stores.turnos.getWithMetadata(id, { type: "json" });
+  return cur?.data ? { rec: cur.data, etag: cur.etag } : null;
+}
 
 // Los turnos viejos (de antes del panel nuevo) no tienen estado ni precio: se completan al leerlos.
 export function hydrate(id, v, cfg, archived = false) {
@@ -84,11 +110,49 @@ export async function buildClients(stores, cfg, now = new Date()) {
     .sort((a, b) => (b.upcoming?.date || b.last?.date || "").localeCompare(a.upcoming?.date || a.last?.date || ""));
 }
 
+// Devuelve false si no pudo guardar porque había demasiada actividad a la vez.
 export async function saveClientNote(stores, key, note) {
-  const all = (await stores.clientas.get("notas", { type: "json" })) || {};
-  if (note) all[key] = note;
-  else delete all[key];
-  await stores.clientas.setJSON("notas", all);
+  for (let i = 0; i < 12; i++) {
+    const cur = await stores.clientas.getWithMetadata("notas", { type: "json" });
+    const all = cur?.data || {};
+    if (note) all[key] = note;
+    else delete all[key];
+    const res = cur
+      ? await stores.clientas.setJSON("notas", all, { onlyIfMatch: cur.etag })
+      : await stores.clientas.setJSON("notas", all, { onlyIfNew: true });
+    if (res.modified) return true;
+    await pausa(i);
+  }
+  return false;
+}
+
+// ---------- Topes por día (turnos por red) ----------
+// Se toma un lugar con escritura condicional: una ráfaga de reservas a la vez no puede pasar el tope.
+// Devuelve true si había lugar y se tomó. Con demasiada gente a la vez devuelve false (frenar es más seguro que dejar pasar).
+export async function takeSlot(limites, key, max) {
+  for (let i = 0; i < 12; i++) {
+    const cur = await limites.getWithMetadata(key, { type: "json" });
+    const used = Number(cur?.data) || 0;
+    if (used >= max) return false;
+    const res = cur
+      ? await limites.setJSON(key, used + 1, { onlyIfMatch: cur.etag })
+      : await limites.setJSON(key, used + 1, { onlyIfNew: true });
+    if (res.modified) return true;
+    await pausa(i);
+  }
+  return false;
+}
+
+// Devuelve un lugar tomado (por ejemplo, si el turno no llegó a crearse): no gasta el tope de la persona.
+export async function giveSlot(limites, key) {
+  for (let i = 0; i < 12; i++) {
+    const cur = await limites.getWithMetadata(key, { type: "json" });
+    const used = Number(cur?.data) || 0;
+    if (!cur || used <= 0) return;
+    const res = await limites.setJSON(key, used - 1, { onlyIfMatch: cur.etag });
+    if (res.modified) return;
+    await pausa(i);
+  }
 }
 
 // Arma el registro de un turno nuevo (lo usan la reserva pública y la carga manual del panel).

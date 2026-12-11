@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHandler } from "../netlify/lib/handler.mjs";
-import { createWebhookHandler } from "../netlify/lib/mp-webhook.mjs";
+import { createWebhookHandler } from "../core/mp-webhook.mjs";
 import { createAdminHandler } from "../netlify/lib/admin-handler.mjs";
-import { applyPayment, buildPreference, makeMp, makeRef, parseRef, releaseExpired } from "../netlify/lib/mp.mjs";
+import { buildPreference, makeMp, makeRef, parseRef } from "../netlify/lib/mp.mjs";
+import { applyPayment, releaseExpired } from "../netlify/lib/turno.mjs";
 import { DEFAULT_CONFIG } from "./fixture.mjs";
 import { bookableDays } from "../public/shared/rules.mjs";
 import { fakeStores } from "./helpers.mjs";
@@ -39,7 +40,7 @@ async function setup(mpOpts, deposit = {}) {
   });
   const mp = fakeMp(mpOpts);
   const pub = createHandler(stores, { mp, siteUrl: ORIGIN });
-  const hook = createWebhookHandler(stores, { mp });
+  const hook = createWebhookHandler(stores, { mp, applyPayment });
   const admin = createAdminHandler(stores, { adminToken: PASS, mp, siteUrl: ORIGIN });
   const book = async (date = DAY, time = "09:00", ip = Math.random() + "") => {
     const r = await pub(new Request(ORIGIN + "/api/turnos", { method: "POST", body: JSON.stringify({ service: "Kapping", name: "Ana Pérez", phone: "2944123456", date, time }) }), { ip });

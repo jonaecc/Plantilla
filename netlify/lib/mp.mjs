@@ -2,38 +2,11 @@
 // Regla de oro: un pago NUNCA se da por bueno por lo que diga un aviso o la URL de retorno. Siempre se consulta
 // a la API de Mercado Pago con nuestra clave privada y se compara estado, moneda, monto y referencia.
 
+import { makeMp } from "../../core/mp-client.mjs";
+
 export const GRACE_MINUTES = 10; // margen extra antes de liberar un turno sin pagar (por si el aviso de pago demora)
 
-export function makeMp(accessToken, fetchImpl = globalThis.fetch) {
-  const configured = typeof accessToken === "string" && accessToken.length >= 20;
-  async function call(method, path, body) {
-    const r = await fetchImpl("https://api.mercadopago.com" + path, {
-      method,
-      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8000),
-    });
-    let json = {};
-    try { json = JSON.parse(await r.text()); } catch { /* respuesta sin cuerpo */ }
-    return { status: r.status, ok: r.ok, body: json };
-  }
-  return {
-    configured,
-    // → { id, url } o lanza error
-    async createPreference(preference) {
-      const r = await call("POST", "/checkout/preferences", preference);
-      if (!r.ok || !r.body?.init_point) throw new Error("mp_preference_" + r.status);
-      return { id: r.body.id, url: r.body.init_point };
-    },
-    // → el pago, o null si no existe; lanza error si Mercado Pago no responde (para que el aviso se reintente)
-    async getPayment(id) {
-      const r = await call("GET", "/v1/payments/" + encodeURIComponent(id));
-      if (r.status === 404 || r.status === 400) return null;
-      if (!r.ok) throw new Error("mp_payment_" + r.status);
-      return r.body;
-    },
-  };
-}
+export { makeMp };
 
 // La referencia une un pago con UNA reserva concreta: horario + momento de creación (así un horario reusado no se confunde).
 export const makeRef = (id, created) => `${id}.${created}`;
@@ -60,30 +33,6 @@ export function buildPreference({ cfg, rec, ref, origin, now = Date.now() }) {
   };
 }
 
-// ---------- Horarios guardados mientras se paga ----------
-const holdKey = (id, created) => `hold_${id}_${created}`;
-export const addHold = (stores, id, created, until) => stores.limites.setJSON(holdKey(id, created), { id, created, until });
-export const removeHold = (stores, id, created) => stores.limites.delete(holdKey(id, created));
-
-// Libera los turnos con pago pendiente que ya vencieron. Se llama cada vez que alguien mira los horarios.
-export async function releaseExpired(stores, now = Date.now()) {
-  const { blobs } = await stores.limites.list({ prefix: "hold_" });
-  let released = 0;
-  for (const { key } of blobs) {
-    const h = await stores.limites.get(key, { type: "json" });
-    if (!h) continue;
-    if (h.until + GRACE_MINUTES * 60000 > now) continue;
-    const rec = await stores.turnos.get(h.id, { type: "json" });
-    if (rec && rec.created === h.created && !rec.deposit?.paid && !rec.deposit?.review && (rec.status || "pendiente") === "pendiente") {
-      await stores.archivo.setJSON(`${h.id}_${h.created}`, { ...rec, status: "cancelado", cancelReason: "sin_pago", canceledAt: now });
-      await stores.turnos.delete(h.id);
-      released++;
-    }
-    await stores.limites.delete(key);
-  }
-  return released;
-}
-
 // ---------- Pagos que no encajan con ningún turno (hay que devolverlos desde Mercado Pago) ----------
 export async function listOrphans(stores) {
   const { blobs } = await stores.limites.list({ prefix: "orphan_" });
@@ -92,68 +41,19 @@ export async function listOrphans(stores) {
 }
 export const dismissOrphan = (stores, paymentId) => stores.limites.delete(`orphan_${paymentId}`);
 
-// Aplica un pago YA CONSULTADO a la API. Devuelve { outcome }:
-// confirmed | already | review | refunded | pending | failed | revived | orphan | ignored
-export async function applyPayment(stores, pay, now = Date.now()) {
-  const ref = parseRef(pay?.external_reference);
-  if (!ref) return { outcome: "ignored" };
-  const pid = String(pay.id);
-  const approved = pay.status === "approved";
-  const amountOk = (rec) => pay.currency_id === "ARS" && Math.abs(Number(pay.transaction_amount) - rec.deposit.amount) < 0.01;
-
-  const rec = await stores.turnos.get(ref.id, { type: "json" });
-  if (rec && rec.created === ref.created && rec.deposit?.required) {
-    const dep = rec.deposit;
-    if (dep.paid && dep.paymentId === pid && approved) return { outcome: "already", turno: rec };
-
-    if (dep.paymentId === pid && (pay.status === "refunded" || pay.status === "charged_back")) {
-      rec.deposit = { ...dep, paid: false, review: { reason: "devuelto", paymentId: pid } };
-      await stores.turnos.setJSON(ref.id, rec);
-      return { outcome: "refunded", turno: rec };
-    }
-    if (approved) {
-      if (!amountOk(rec)) {
-        // pagó otro monto: no se confirma solo, queda marcado para que lo resuelva el negocio
-        rec.deposit = { ...dep, review: { reason: "monto", paymentId: pid, paid: Number(pay.transaction_amount), expected: dep.amount } };
-        await stores.turnos.setJSON(ref.id, rec);
-        return { outcome: "review", turno: rec };
-      }
-      rec.deposit = { ...dep, paid: true, paidAt: now, method: "mercadopago", paymentId: pid, review: null };
-      if ((rec.status || "pendiente") === "pendiente") rec.status = "confirmado";
-      await stores.turnos.setJSON(ref.id, rec);
-      await removeHold(stores, ref.id, ref.created);
-      await stores.archivo.delete(`${ref.id}_${ref.created}`); // por si se liberó justo en ese instante
-      return { outcome: "confirmed", turno: rec };
-    }
-    return { outcome: ["pending", "in_process", "authorized"].includes(pay.status) ? "pending" : "failed" };
-  }
-
-  // No hay turno vivo para esta referencia
-  if (!approved) return { outcome: "ignored" };
-  const arcKey = `${ref.id}_${ref.created}`;
-  const arc = await stores.archivo.get(arcKey, { type: "json" });
-  if (arc?.cancelReason === "sin_pago" && arc.deposit?.required && amountOk(arc)) {
-    // Pagó después de que se liberó el horario: si sigue libre, se lo devolvemos confirmado
-    const { cancelReason, canceledAt, ...base } = arc;
-    const revived = { ...base, status: "confirmado", deposit: { ...arc.deposit, paid: true, paidAt: now, method: "mercadopago", paymentId: pid, review: null } };
-    const res = await stores.turnos.setJSON(ref.id, revived, { onlyIfNew: true });
-    if (res.modified) {
-      await stores.archivo.delete(arcKey);
-      return { outcome: "revived", turno: revived };
-    }
-  }
-  await stores.limites.setJSON(`orphan_${pid}`, {
-    paymentId: pid,
+// Anota un pago que no encaja con ningún turno, para que quien administra lo devuelva desde Mercado Pago.
+export function saveOrphan(stores, pay, ref, arc, reason, now) {
+  return stores.limites.setJSON(`orphan_${pay.id}`, {
+    paymentId: String(pay.id),
     amount: Number(pay.transaction_amount),
     ref: String(pay.external_reference),
     name: arc?.name || null,
     service: arc?.service || null,
     date: arc?.date || ref.id.slice(0, 10),
     time: arc?.time || null,
-    reason: arc ? (arc.cancelReason === "sin_pago" ? "horario_ocupado" : "turno_cancelado") : "sin_turno",
+    reason,
     at: now,
   });
-  return { outcome: "orphan" };
 }
 
 // Estado de una reserva para la pantalla de retorno de el cliente (sin datos personales)

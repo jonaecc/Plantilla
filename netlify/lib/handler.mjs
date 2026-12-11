@@ -1,9 +1,10 @@
 // API pública: /api/turnos  (reservas de los clientes). Nunca devuelve nombres ni teléfonos.
 import { createHash } from "node:crypto";
 import { bookableDays, slotId, todayAR, validateBooking } from "../../public/shared/rules.mjs";
-import { json, readJson } from "./http.mjs";
-import { loadConfig, newRecord } from "./data.mjs";
-import { addHold, applyPayment, buildPreference, makeRef, parseRef, releaseExpired, reservationState } from "./mp.mjs";
+import { json, readJson } from "../../core/http.mjs";
+import { giveSlot, loadConfig, newRecord, takeSlot } from "./data.mjs";
+import { buildPreference, makeRef, parseRef, reservationState } from "./mp.mjs";
+import { applyPayment, createTurno, discardTurno, releaseExpired, startPayment } from "./turno.mjs";
 
 // Máximo de turnos que se pueden sacar por dispositivo/red en un mismo día (frena a quien quiera llenar la agenda)
 export const MAX_PER_IP_PER_DAY = 4;
@@ -72,26 +73,27 @@ export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
       if (error) return json({ error }, 400);
 
       // Tope diario por dispositivo/red (no se guarda la IP, solo un hash)
+      // Se toma el lugar con escritura condicional: una ráfaga a la vez no puede pasar el tope
       let limKey = null;
-      let usados = 0;
       if (context.ip) {
         limKey = "reserva_" + todayAR() + "_" + createHash("sha256").update(String(context.ip)).digest("hex").slice(0, 32);
-        usados = Number(await limites.get(limKey, { type: "json" })) || 0;
-        if (usados >= MAX_PER_IP_PER_DAY) {
+        if (!(await takeSlot(limites, limKey, MAX_PER_IP_PER_DAY))) {
           return json({ error: "Ya sacaste varios turnos hoy desde este dispositivo. Escribinos por WhatsApp." }, 429);
         }
       }
 
-      await releaseExpired(stores);
       const id = slotId(value.date, value.time);
       const rec = newRecord(value, cfg, "web");
       const withMp = rec.deposit.required && rec.deposit.method === "mercadopago" && !!mp?.configured;
       if (rec.deposit.method === "mercadopago" && !withMp) rec.deposit.method = "manual"; // Mercado Pago sin conectar: el negocio cobra a mano
       if (withMp) rec.deposit.holdUntil = Date.now() + cfg.deposit.holdMinutes * 60000;
 
-      // onlyIfNew: escritura atómica; si dos personas reservan a la vez, solo una gana.
-      const res = await turnos.setJSON(id, rec, { onlyIfNew: true });
-      if (!res.modified) return json({ error: "Ese horario ya fue reservado, elegí otro." }, 409);
+      // El horario se ocupa con escritura atómica: si dos personas reservan a la vez, solo una gana.
+      const taken = await createTurno(stores, id, rec);
+      if (taken.error) {
+        if (limKey) await giveSlot(limites, limKey); // una reserva rechazada no gasta el tope
+        return json({ error: taken.error }, taken.status);
+      }
 
       let pay = null;
       if (withMp) {
@@ -99,17 +101,16 @@ export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
         try {
           const origin = siteUrl || url.origin;
           const pref = await mp.createPreference(buildPreference({ cfg, rec, ref, origin }));
-          rec.deposit.prefId = pref.id;
-          rec.deposit.payUrl = pref.url;
-          await turnos.setJSON(id, rec);
-          await addHold(stores, id, rec.created, rec.deposit.holdUntil);
+          const started = await startPayment(stores, cfg, id, rec, { prefId: pref.id, payUrl: pref.url });
+          if (started.error) throw new Error(started.error);
+          rec.deposit = started.rec.deposit;
           pay = { url: pref.url, ref, amount: rec.deposit.amount, minutes: cfg.deposit.holdMinutes };
         } catch {
-          await turnos.delete(id); // si no se pudo armar el cobro, el horario se libera enseguida
+          await discardTurno(stores, id, rec); // si no se pudo armar el cobro, el horario se libera enseguida
+          if (limKey) await giveSlot(limites, limKey);
           return json({ error: "No pudimos iniciar el pago. Probá de nuevo en un momento o escribinos por WhatsApp." }, 502);
         }
       }
-      if (limKey) await limites.setJSON(limKey, usados + 1);
       return json({ ok: true, id, deposit: depositInfo(cfg, rec), pay }, 201);
     }
 

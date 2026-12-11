@@ -17,12 +17,12 @@ Seguí la **Parte 1 de la guía** (subir el proyecto desde el navegador).
 Después abrí `public/shared/negocio.mjs` en GitHub, tocá el lápiz ✏️, **borrá todo, pegá lo que te dio la IA** y tocá *Commit changes*.
 
 ### 3. Publicala en Netlify
-Seguí las **Partes 4 y 5 de la guía**. Variables que necesitás cargar:
+Seguí la **Parte 2 de la guía** para publicarla y anotá la dirección de tu sitio. Si vas a cobrar la seña con Mercado Pago, seguí las **Partes 3 y 4** (Claude crea la app por vos). Después, en la **Parte 5**, cargás estas variables:
 
 | Variable | Para qué | ¿Obligatoria? |
 |---|---|---|
 | `ADMIN_TOKEN` | La clave de tu panel (mínimo 16 caracteres, inventá una larga) | **Sí** |
-| `MP_CLIENT_ID` y `MP_CLIENT_SECRET` | Cobrar la seña automáticamente con Mercado Pago (Parte 3 de la guía) | Solo si querés seña con Mercado Pago |
+| `MP_CLIENT_ID` y `MP_CLIENT_SECRET` | Cobrar la seña automáticamente con Mercado Pago (Partes 3 y 4 de la guía; después conectás tu cuenta desde el panel, Parte 5) | Solo si querés seña con Mercado Pago |
 
 > ¿No querés Mercado Pago? Con solo `ADMIN_TOKEN` funciona todo. La seña se puede pedir por transferencia (alias/CBU).
 
@@ -30,6 +30,7 @@ Seguí las **Partes 4 y 5 de la guía**. Variables que necesitás cargar:
 - Tu web de reservas: `https://TU-SITIO.netlify.app`
 - Tu panel: `https://TU-SITIO.netlify.app/admin/` (entrás con tu `ADMIN_TOKEN`)
 - En **Ajustes** podés cambiar servicios, precios, horarios, días cerrados, WhatsApp y seña **sin tocar código ni volver a publicar**.
+- **Opcional, más seguridad:** en **Ajustes → Seguridad al ingresar** podés activar un segundo paso: además de la clave, el panel pide un código de 6 números de una app en tu celular (Google Authenticator). Aunque alguien consiga tu clave, no entra.
 
 Probá una reserva de punta a punta antes de pasarle el link a tus clientes. 
 
@@ -56,6 +57,7 @@ Probá una reserva de punta a punta antes de pasarle el link a tus clientes.
 | El deploy en Netlify falla y dice "El color … no es válido" | En `negocio.mjs` el color tiene que ser `#` + 6 letras/números, por ejemplo `#2f6fed`. |
 | El deploy falla y dice "No encuentro el logo" | El nombre del logo en `negocio.mjs` tiene que ser igual al del archivo que subiste a `public`. |
 | El panel no me deja entrar | Revisá que `ADMIN_TOKEN` tenga 16 caracteres o más y que hayas hecho un deploy nuevo después de cargarlo. |
+| Perdí el celular con el código del segundo paso | En Netlify → Environment variables cargá `ADMIN_2FA` con el valor `off`, volvé a publicar y entrás solo con la clave. Después lo activás de nuevo en Ajustes. |
 | En el panel aparece "Falta cargar tu WhatsApp" | Cargalo en Ajustes (o en `negocio.mjs`). Es el número al que van a escribir tus clientes. |
 | Los horarios o servicios no cambian en la web | Guardaste en el panel y en `negocio.mjs` valores distintos: **manda el panel**. |
 

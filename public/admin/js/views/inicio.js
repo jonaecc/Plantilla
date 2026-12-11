@@ -52,7 +52,7 @@ export async function render(root, ctx) {
             h("span", { class: "hora", text: t.time }),
             h("span", { class: "quien" }, h("b", { text: t.name }), estado),
             href ? h("a", { class: "btn btn--wa btn--sm", href, target: "_blank", rel: "noopener noreferrer", text: recordados.has(t.id) ? "Recordar otra vez" : "Recordar",
-              onclick: () => { api.turno(t.id, "recordado").then(marca).catch(() => {}); } }) : null
+              onclick: () => { api.turno(t, "recordado").then(marca).catch(() => {}); } }) : null
           ));
         }))
       )

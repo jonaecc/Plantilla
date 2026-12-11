@@ -1,7 +1,7 @@
 import { getStore } from "@netlify/blobs";
 import { createAdminHandler } from "../lib/admin-handler.mjs";
-import { makeMailer } from "../lib/mail.mjs";
-import { mpFromEnv } from "../lib/mp-oauth.mjs";
+import { makeMailer } from "../../core/mail.mjs";
+import { mpFromEnv } from "../../core/mp-oauth.mjs";
 import { makeStores } from "../lib/stores.mjs";
 
 export const config = {
@@ -19,5 +19,6 @@ export default async (req, context) => {
     oauth,
     mailer: makeMailer({ apiKey: Netlify.env.get("RESEND_API_KEY") || "", from: Netlify.env.get("MAIL_FROM") || "" }),
     siteUrl: Netlify.env.get("SITE_URL") || Netlify.env.get("URL") || "",
+    twoFactorOff: Netlify.env.get("ADMIN_2FA") === "off", // interruptor de emergencia del segundo paso
   })(req, context);
 };
