@@ -1,5 +1,5 @@
 // Piezas de interfaz compartidas. Todo el texto entra como textContent (nunca innerHTML): los datos de los clientes no pueden inyectar código.
-import { STATUS_LABEL, parseKey, dowOf, isSlotOpen, timesForDow, slotId } from "../../shared/rules.mjs";
+import { STATUS_LABEL, parseKey, dowOf, isSlotOpen, timesForDow, durationOf, isFree } from "../../shared/rules.mjs";
 
 export const DN = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 export const MN = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -68,10 +68,10 @@ export function emptyState(text, action) {
   return h("div", { class: "empty" }, h("p", { text }), action);
 }
 
-// Horarios libres (y reservables) de un día, según los turnos ya cargados
-export function freeTimes(cfg, turnos, day) {
-  const ocupados = new Set(turnos.map((t) => t.id));
-  return timesForDow(cfg, dowOf(day)).filter((t) => !ocupados.has(slotId(day, t)) && isSlotOpen(cfg, day, t));
+// Horarios en los que entra un trabajo de `min` minutos sin pisar a otro (min = 1: los que están libres en ese momento)
+export function freeTimes(cfg, turnos, day, min = 1) {
+  const busy = turnos.map((t) => ({ id: t.id, min: durationOf(t, cfg) }));
+  return timesForDow(cfg, dowOf(day)).filter((t) => isFree(busy, day, t, min) && isSlotOpen(cfg, day, t));
 }
 
 export const pesos = (n) => "$" + Math.round(n).toLocaleString("es-AR");

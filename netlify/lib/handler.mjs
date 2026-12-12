@@ -1,6 +1,6 @@
 // API pública: /api/turnos  (reservas de los clientes). Nunca devuelve nombres ni teléfonos.
 import { createHash } from "node:crypto";
-import { bookableDays, slotId, todayAR, validateBooking } from "../../public/shared/rules.mjs";
+import { bookableDays, durationOf, slotId, todayAR, validateBooking } from "../../public/shared/rules.mjs";
 import { json, readJson } from "../../core/http.mjs";
 import { giveSlot, loadConfig, newRecord, takeSlot } from "./data.mjs";
 import { buildPreference, makeRef, parseRef, reservationState } from "./mp.mjs";
@@ -78,10 +78,15 @@ export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
         return json(await reservationState(stores, ref));
       }
 
-      // Público: SOLO los ids de horarios ocupados (sin nombres ni teléfonos)
+      // Público: SOLO los ids de horarios ocupados y cuánto dura cada uno (sin nombres ni teléfonos)
       const dias = new Set(bookableDays(cfg));
       const { blobs } = await turnos.list();
-      return json({ taken: blobs.map((b) => b.key).filter((k) => dias.has(k.slice(0, 10))) });
+      const taken = blobs.map((b) => b.key).filter((k) => dias.has(k.slice(0, 10)));
+      const busy = await Promise.all(taken.map(async (id) => {
+        const rec = await turnos.get(id, { type: "json" });
+        return rec && rec.status !== "cancelado" ? { id, min: durationOf(rec, cfg) } : null;
+      }));
+      return json({ taken, busy: busy.filter(Boolean) });
     }
 
     if (req.method === "POST") {

@@ -1,5 +1,5 @@
 // Ventana de un turno: seña, estado, avisos por WhatsApp, reprogramar y cancelar.
-import { STATUS_LABEL, bookableDays, money } from "../../../shared/rules.mjs";
+import { STATUS_LABEL, bookableDays, durationOf, money, slotId } from "../../../shared/rules.mjs";
 import { api } from "../api.js";
 import { h, openDialog, toast, chip, senaChip, fechaLarga, fechaCorta, freeTimes } from "../ui.js";
 import { mensajes, waUrl } from "../messages.js";
@@ -115,12 +115,15 @@ export function openTurno(t, { cfg, onChange }) {
 function openReprogramar(box, t, cfg, close, onChange) {
   box.replaceChildren(h("p", { class: "sub", text: "Buscando horarios libres…" }));
   api.agenda().then(({ turnos, config }) => {
-    const dias = bookableDays(config).filter((d) => freeTimes(config, turnos, d).length);
+    // El turno que se mueve no se cuenta a sí mismo, pero su horario actual no se ofrece
+    const otros = turnos.filter((x) => x.id !== t.id);
+    const libres = (d) => freeTimes(config, otros, d, durationOf(t, config)).filter((x) => slotId(d, x) !== t.id);
+    const dias = bookableDays(config).filter((d) => libres(d).length);
     if (!dias.length) return box.replaceChildren(h("p", { text: "No hay horarios libres para mover este turno." }));
 
     const daySel = h("select", { id: "rep-dia" }, dias.map((d) => h("option", { value: d, text: fechaCorta(d) })));
     const timeSel = h("select", { id: "rep-hora" });
-    const fillTimes = () => timeSel.replaceChildren(...freeTimes(config, turnos, daySel.value).map((x) => h("option", { value: x, text: x + " hs" })));
+    const fillTimes = () => timeSel.replaceChildren(...libres(daySel.value).map((x) => h("option", { value: x, text: x + " hs" })));
     daySel.addEventListener("change", fillTimes);
     fillTimes();
 

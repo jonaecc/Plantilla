@@ -194,6 +194,17 @@ export function isSlotOpen(cfg, key, time, now = new Date()) {
   );
 }
 
+// ---------- Duración: un trabajo ocupa la agenda desde que empieza hasta que termina ----------
+// Los minutos que se guardaron al reservar; los turnos viejos toman los del trabajo. Un horario bloqueado ocupa solo su horario.
+export const durationOf = (t, cfg) => (t.status === "bloqueado" ? 1 : t.min || cfg.services.find((s) => s.n === t.service)?.min || 60);
+
+const enMinutos = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+export const overlaps = (aTime, aMin, bTime, bMin) => enMinutos(aTime) < enMinutos(bTime) + bMin && enMinutos(bTime) < enMinutos(aTime) + aMin;
+
+// busy: [{ id: "fecha_hhmm", min }]. ¿Entra en ese horario un trabajo de `min` minutos sin pisar a otro?
+export const isFree = (busy, date, time, min = 1) =>
+  !busy.some((o) => o.id.startsWith(date + "_") && overlaps(time, min, o.id.slice(11, 13) + ":" + o.id.slice(13), o.min));
+
 // ---------- Teléfonos ----------
 // Devuelve los dígitos listos para wa.me (Argentina: celulares con 549).
 export function waDigits(phone) {

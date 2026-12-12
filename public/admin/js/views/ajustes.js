@@ -49,6 +49,7 @@ export async function render(root, ctx) {
     );
   };
   pintarServicios();
+  const ayudaMin = h("p", { class: "sub", text: "Minutos: lo que estimás que te lleva cada trabajo. Mientras dura, no se pueden reservar otros turnos." });
   const agregar = h("button", { class: "btn btn--ghost btn--sm", type: "button", text: "Agregar trabajo", onclick: () => { draft.services.push({ n: "", min: 60, price: 0 }); pintarServicios(); } });
 
   // ---------- Seña ----------
@@ -225,7 +226,7 @@ export async function render(root, ctx) {
     h("h1", { text: "Ajustes" }),
     h("p", { class: "lead", text: "Lo que cambies acá se ve enseguida en la página de reservas." }),
 
-    h("section", { class: "card" }, h("h2", { text: "Trabajos y precios" }), tabla, h("div", { class: "btn-row" }, agregar)),
+    h("section", { class: "card" }, h("h2", { text: "Trabajos y precios" }), ayudaMin, tabla, h("div", { class: "btn-row" }, agregar)),
 
     h("section", { class: "card" }, h("h2", { text: "Seña" }),
       h("label", { class: "check", for: "sena-on" }, toggleSena, "Pedir seña al reservar"),

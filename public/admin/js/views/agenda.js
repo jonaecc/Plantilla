@@ -1,4 +1,4 @@
-import { bookableDays, timesForDow, dowOf, slotId, parseKey } from "../../../shared/rules.mjs";
+import { bookableDays, timesForDow, dowOf, slotId, parseKey, durationOf, overlaps } from "../../../shared/rules.mjs";
 import { api } from "../api.js";
 import { h, DN, MN, emptyState, freeTimes, fechaLarga, openDialog, toast } from "../ui.js";
 import { turnoItem } from "./turno-item.js";
@@ -29,6 +29,12 @@ export async function render(root, ctx) {
   const filas = timesForDow(cfg, dowOf(selected)).map((hora) => {
     const t = del.find((x) => x.id === slotId(selected, hora));
     if (t) return turnoItem(t, abrir);
+    // Un trabajo largo que empezó antes sigue ocupando este horario
+    const sigue = del.find((x) => x.time < hora && overlaps(x.time, durationOf(x, cfg), hora, 1));
+    if (sigue) return h("li", {}, h("div", { class: "item item--bloq" },
+      h("span", { class: "hora", text: hora }),
+      h("span", { class: "quien" }, h("small", { text: `Ocupado: sigue el turno de las ${sigue.time}` }))
+    ));
     if (!freeTimes(cfg, turnos, selected).includes(hora)) return null; // horario que ya pasó
     return h("li", {}, h("div", { class: "item item--libre" },
       h("span", { class: "hora", text: hora }),

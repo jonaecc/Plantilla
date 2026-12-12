@@ -173,7 +173,7 @@ Para el panel local definí `ADMIN_TOKEN` (en un archivo `.env` o al ejecutar el
 - Una sola persona usa el panel (una clave, sin usuarios).
 - Las devoluciones de señas no son automáticas: se hacen desde Mercado Pago.
 - Mercado Pago (cobro y conexión de cuentas) está probado con una simulación de su API; falta una prueba con credenciales reales de tu cuenta (ver *Cómo conectarlo*).
-- La grilla de horarios es fija: la duración del trabajo no bloquea los horarios siguientes.
+- La grilla de horarios es fija. Un trabajo bloquea la agenda durante los **Minutos** cargados en Ajustes (también al cargar o mover turnos desde el panel), aunque puede terminar después de tu último horario. La métrica de ocupación cuenta solo el horario en que empieza cada turno.
 - Los avisos por WhatsApp se envían tocando el botón (se abre WhatsApp con el mensaje armado); no hay envío automático. El único aviso automático es el correo diario para vos.
 - El correo diario se probó con una simulación de Resend; falta una prueba con tu `RESEND_API_KEY` real (usá *Enviar correo de prueba*).
 - Las clientas y las métricas se calculan con los últimos 180 días de turnos.

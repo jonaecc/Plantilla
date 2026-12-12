@@ -211,14 +211,14 @@ export function createAdminHandler(stores, { adminToken = "", sessionSecret = ""
         if (!isSlotOpen(cfg, body.date, body.time, now)) return json({ error: "Ese horario no está disponible." }, 400);
         const rec = { name: "Horario bloqueado", phone: "", service: "—", price: 0, date: body.date, time: body.time, created: Date.now(), status: "bloqueado", source: "manual" };
         const r = await createTurno(stores, id, rec);
-        if (r.error) return json({ error: "Ese horario ya está ocupado." }, r.status);
+        if (r.error) return json({ error: r.status === 409 && !r.pisado ? "Ese horario ya está ocupado." : r.error }, r.status);
         return json({ ok: true, id }, 201);
       }
       const { error, value } = validateBooking({ ...body, website: "" }, cfg, now);
       if (error) return json({ error }, 400);
       const rec = newRecord(value, cfg, "manual");
       const r = await createTurno(stores, slotId(value.date, value.time), rec);
-      if (r.error) return json({ error: "Ese horario ya está ocupado." }, r.status);
+      if (r.error) return json({ error: r.status === 409 && !r.pisado ? "Ese horario ya está ocupado." : r.error }, r.status);
       return json({ ok: true, id: slotId(value.date, value.time) }, 201);
     }
 
