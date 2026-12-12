@@ -32,8 +32,27 @@ export const depositInfo = (cfg, rec) =>
     ? { amount: rec.deposit.amount, alias: cfg.deposit.alias, cbu: cfg.deposit.cbu, holder: cfg.deposit.holder, note: cfg.deposit.note }
     : null;
 
+// La web manda una clave por cada intento de reserva. Si la misma reserva llega otra vez (se cortó internet, doble toque),
+// se reconoce como propia en lugar de contestar que el horario está ocupado. Si cambia algún dato, es otra reserva.
+const INTENTO_RE = /^[a-f0-9]{32}$/;
+const huellaDe = (body) =>
+  INTENTO_RE.test(String(body?.intento ?? "")) ? createHash("sha256").update(JSON.stringify(body)).digest("hex") : null;
+
 export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
   const { turnos, limites } = stores;
+
+  // La respuesta a un reintento, o null si ese horario no lo tiene este mismo intento
+  const repetirTurno = async (cfg, id, huella) => {
+    const rec = await turnos.get(id, { type: "json" });
+    if (!rec || rec.intento !== huella || rec.status === "cancelado") return null;
+    const d = rec.deposit;
+    let pay = null;
+    if (d.required && d.method === "mercadopago" && !d.paid) {
+      if (!d.payUrl) return json({ error: "Tu reserva se está procesando. Esperá unos segundos y volvé a tocar el botón." }, 503);
+      pay = { url: d.payUrl, ref: makeRef(id, rec.created), amount: d.amount, minutes: cfg.deposit.holdMinutes };
+    }
+    return json({ ok: true, id, deposit: depositInfo(cfg, rec), pay }, 201);
+  };
 
   return async (req, context = {}) => {
     const url = new URL(req.url);
@@ -69,6 +88,15 @@ export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
       const { body, error: bad } = await readJson(req, 2000);
       if (bad) return bad;
       const cfg = await loadConfig(stores);
+
+      // Antes que nada: si es un reintento de una reserva ya hecha, no se vuelve a validar ni gasta el tope diario
+      const huella = huellaDe(body);
+      if (huella) {
+        await releaseExpired(stores);
+        const repetido = await repetirTurno(cfg, slotId(String(body.date), String(body.time)), huella);
+        if (repetido) return repetido;
+      }
+
       const { error, value } = validateBooking(body, cfg);
       if (error) return json({ error }, 400);
 
@@ -84,6 +112,7 @@ export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
 
       const id = slotId(value.date, value.time);
       const rec = newRecord(value, cfg, "web");
+      if (huella) rec.intento = huella;
       const withMp = rec.deposit.required && rec.deposit.method === "mercadopago" && !!mp?.configured;
       if (rec.deposit.method === "mercadopago" && !withMp) rec.deposit.method = "manual"; // Mercado Pago sin conectar: el negocio cobra a mano
       if (withMp) rec.deposit.holdUntil = Date.now() + cfg.deposit.holdMinutes * 60000;
@@ -92,7 +121,8 @@ export function createHandler(stores, { mp = null, siteUrl = "" } = {}) {
       const taken = await createTurno(stores, id, rec);
       if (taken.error) {
         if (limKey) await giveSlot(limites, limKey); // una reserva rechazada no gasta el tope
-        return json({ error: taken.error }, taken.status);
+        // Dos envíos a la vez: el horario puede haberlo tomado el otro envío de este mismo intento
+        return (huella && (await repetirTurno(cfg, id, huella))) || json({ error: taken.error }, taken.status);
       }
 
       let pay = null;
