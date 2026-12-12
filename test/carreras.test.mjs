@@ -9,11 +9,12 @@ import { applyPayment, releaseExpired } from "../netlify/lib/turno.mjs";
 import { saveTwoFa } from "../core/auth.mjs";
 import { codeFor, newSecret, stepAt } from "../core/totp.mjs";
 import { DEFAULT_CONFIG } from "./fixture.mjs";
-import { bookableDays } from "../public/shared/rules.mjs";
+import { bookableDays, dowOf } from "../public/shared/rules.mjs";
 import { fakeStores } from "./helpers.mjs";
 
 const PASS = "clave-super-larga-1234";
-const DAYS = bookableDays();
+// Sin sábados: tienen otros horarios y las pruebas usan los de semana
+const DAYS = bookableDays().filter((d) => dowOf(d) !== 6);
 const DAY = DAYS.at(-1), DAY2 = DAYS.at(-2), DAY3 = DAYS.at(-3);
 const ORIGIN = "https://negocio.example";
 const MIN = 60000;
