@@ -2,12 +2,27 @@ import { NEGOCIO } from "../shared/negocio.mjs";
 import {
   TZ, bookableDays, parseKey, dowOf, timesForDow, slotMs, slotId, pad, money, depositAmount,
 } from "../shared/rules.mjs";
+import { local } from "../core/dom.js";
 
 const $ = (id) => document.getElementById(id);
 const DN = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const MN = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 let cfg = null, svc = null, day = null, time = null, taken = new Set();
+
+// Una clave por intento de reserva: si se reintenta la misma (se cortó internet), el servidor la reconoce como propia
+const INTENTO_KEY = "turno_intento_v1";
+let intento = local.get(INTENTO_KEY);
+const claveDeIntento = (huella, slot) => {
+  if (intento?.huella !== huella) {
+    intento = { huella, slot, id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("") };
+    local.set(INTENTO_KEY, intento);
+  }
+  return intento.id;
+};
+const olvidarIntento = () => { intento = null; local.del(INTENTO_KEY); };
+// El horario de un intento sin respuesta se puede volver a elegir aunque figure ocupado (puede ser el propio)
+const ocupado = (slot) => taken.has(slot) && slot !== intento?.slot;
 
 function mk(txt, sub) {
   const b = document.createElement("button");
@@ -56,12 +71,12 @@ function drawTimes() {
   if (!day) return;
   for (const t of timesForDow(cfg, dowOf(day))) {
     const b = mk(t);
-    b.disabled = taken.has(slotId(day, t)) || slotMs(day, t) <= Date.now();
+    b.disabled = ocupado(slotId(day, t)) || slotMs(day, t) <= Date.now();
     if (t === time && !b.disabled) { b.classList.add("on"); b.setAttribute("aria-pressed", "true"); }
     b.onclick = () => { time = t; choose(box, b); };
     box.appendChild(b);
   }
-  if (time && taken.has(slotId(day, time))) time = null;
+  if (time && ocupado(slotId(day, time))) time = null;
 }
 
 // Horarios ocupados: se consultan al abrir, cada minuto y al volver a la pestaña
@@ -131,18 +146,21 @@ $("go").onclick = async () => {
   btn.disabled = true;
   btn.textContent = "Reservando…";
   try {
+    const datos = { service: svc.n, date: day, time, name, phone, website: $("website").value };
     const r = await fetch("/api/turnos", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ service: svc.n, date: day, time, name, phone, website: $("website").value }),
+      body: JSON.stringify({ ...datos, intento: claveDeIntento(JSON.stringify(datos), slotId(day, time)) }),
     });
     const j = await r.json().catch(() => ({}));
     if (r.status === 429) return setErr(j.error || "Demasiados intentos seguidos. Esperá un minuto y probá de nuevo.");
     if (r.status === 409) {
+      olvidarIntento();
       taken.add(slotId(day, time)); time = null; drawTimes();
       return setErr(j.error || "Ese horario ya fue reservado, elegí otro.");
     }
     if (!r.ok) return setErr(j.error || "No pudimos reservar. Probá de nuevo en un momento.");
+    olvidarIntento();
     if (j.pay) {
       const destino = urlMp(j.pay.url);
       if (!destino) return setErr("No pudimos abrir el pago. Escribinos por WhatsApp para confirmar tu turno.");
