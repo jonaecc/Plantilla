@@ -84,3 +84,12 @@ Pedile a la IA **un cambio por vez** y probá el resultado antes de seguir. El c
 Mi web en Netlify no se publicó. Te pego abajo el mensaje de error del deploy (sin claves ni contraseñas) y te adjunto el archivo que creo que lo causa. Explicame en palabras simples qué pasó y devolveme el archivo corregido, completo, en un único bloque de código.
 [pegá acá el error]
 ```
+
+## PROMPT 6 · Cambiar el diseño o agregar una función sin romper nada (para Claude conectado a tu repositorio)
+
+```text
+Quiero [describí el cambio: por ejemplo "que los botones sean más redondeados" o "agregar un campo de aclaraciones al formulario"].
+Antes de tocar nada: leé docs/MAPA-DEL-PROYECTO.md y decime en 3 líneas qué archivos vas a tocar y por qué.
+Si el cambio es grande o toca cobros, estados o lugares ocupados, usá primero la skill codebase-design y contame qué riesgos ves.
+Después hacelo en una rama nueva, corré npm test, y dejame un pull request para mirar la vista previa de Netlify. Un solo cambio por vez.
+```

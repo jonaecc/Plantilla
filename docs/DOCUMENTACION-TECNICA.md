@@ -1,5 +1,7 @@
 # Documentación técnica · Reservas y panel de turnos
 
+> Para cambiar el diseño o agregar funciones sin romper nada, empezá por [`MAPA-DEL-PROYECTO.md`](MAPA-DEL-PROYECTO.md).
+
 Página pública para reservar turnos y un panel privado para quien atiende el negocio: agenda, clientas, métricas, seña y avisos por WhatsApp. Todo se guarda en el servidor (Netlify Blobs), así que dos personas no pueden reservar el mismo horario.
 
 ## Estructura
