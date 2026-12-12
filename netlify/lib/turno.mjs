@@ -6,6 +6,9 @@
 // un horario es borrar esa clave, y un borrado no se puede hacer "solo si nadie lo cambió". Se resuelve así: antes de borrar,
 // quien libera anota su marca ("liberando") con una escritura condicional; solo el que logra anotarla (y lo vuelve a comprobar)
 // borra. Dos cancelaciones a la vez, o una cancelación y un vencimiento, nunca borran la reserva de otra persona.
+// Además, un trabajo largo ocupa horarios que tienen otra clave. Por eso todo lo que ocupa tiempo (crear, mover, revivir)
+// primero toma la agenda de ese día, mira que no se pise con nada y recién ahí guarda: de a uno por día.
+//
 // Los cambios sobre un turno vivo guardan con escritura condicional (etag), y cancelar y reprogramar son operaciones de dos
 // tiempos que se pueden terminar si se cortan a la mitad.
 //
@@ -19,8 +22,8 @@
 //   rescheduleTurno  → mover el turno a otro horario.
 //   releaseExpired   → cancela los que vencieron sin pagar.
 //   applyPayment     → un pago YA consultado a Mercado Pago entra al turno.
-import { isSlotOpen, slotId, slotMs } from "../../public/shared/rules.mjs";
-import { OCUPADO, findTurno, hydrate, pausa } from "./data.mjs";
+import { durationOf, isSlotOpen, overlaps, slotId, slotMs } from "../../public/shared/rules.mjs";
+import { OCUPADO, findTurno, hydrate, loadConfig, pausa } from "./data.mjs";
 import { GRACE_MINUTES, parseRef, saveOrphan } from "./mp.mjs";
 
 export const ESTADOS_PANEL = ["pendiente", "confirmado", "asistio", "no_vino"];
@@ -45,20 +48,65 @@ async function freeSlot(stores, id, created) {
   return true;
 }
 
+// ---------- Duración: que un trabajo no pise a otro ----------
+export const PISADO = "Ese trabajo se superpone con otro turno. Elegí otro horario.";
+const AGENDA_VENCE_MS = 30000; // una agenda tomada hace más que esto quedó colgada (se cortó el servidor)
+
+// Ejecuta fn teniendo tomada la agenda del día. Devuelve lo que devuelva fn, o { error, status, conflict } si no se pudo tomar.
+async function conAgenda(stores, date, fn) {
+  const key = "agenda_" + date;
+  const marca = crypto.randomUUID();
+  for (let i = 0; i < 12; i++) {
+    let res = await stores.limites.setJSON(key, { marca, at: Date.now() }, { onlyIfNew: true });
+    if (!res.modified) {
+      const cur = await stores.limites.getWithMetadata(key, { type: "json" });
+      if (cur && Date.now() - cur.data.at > AGENDA_VENCE_MS) res = await stores.limites.setJSON(key, { marca, at: Date.now() }, { onlyIfMatch: cur.etag });
+    }
+    if (res.modified) {
+      try {
+        return await fn();
+      } finally {
+        if ((await stores.limites.get(key, { type: "json" }))?.marca === marca) await stores.limites.delete(key);
+      }
+    }
+    await pausa(i);
+  }
+  return { error: OCUPADO, status: 503, conflict: true };
+}
+
+// ¿El turno `rec`, puesto en la clave `id`, se pisa con otro del mismo día? La misma clave no se mira acá (la cuida onlyIfNew).
+// `ignorar`: la clave del turno que se está moviendo.
+async function pisaOtro(stores, id, rec, ignorar = null) {
+  const cfg = await loadConfig(stores);
+  const hora = (key) => key.slice(11, 13) + ":" + key.slice(13);
+  const { blobs } = await stores.turnos.list({ prefix: id.slice(0, 11) });
+  for (const { key } of blobs) {
+    if (key === id || key === ignorar) continue;
+    let otro = await findTurno(stores, key);
+    if (otro && (await settleTurno(stores, key, otro))) otro = await findTurno(stores, key);
+    if (!otro || otro.rec.status === "cancelado") continue;
+    if (overlaps(hora(id), durationOf(rec, cfg), hora(key), durationOf(otro.rec, cfg))) return true;
+  }
+  return false;
+}
+
 // ---------- Nacimiento ----------
-// Ocupa el horario con un turno nuevo (o un bloqueo). Devuelve { ok } o { error, status }.
+// Ocupa el horario con un turno nuevo (o un bloqueo). Devuelve { ok } o { error, status, pisado? }.
 // Antes libera los turnos con seña vencida: un horario que nadie pagó no puede impedir que otra persona (ni quien carga un
 // turno a mano desde el panel) lo tome. onlyIfNew: si dos personas piden el mismo horario a la vez, solo una gana.
 export async function createTurno(stores, id, rec) {
   await releaseExpired(stores);
-  for (let i = 0; i < 3; i++) {
-    const res = await stores.turnos.setJSON(id, rec, { onlyIfNew: true });
-    if (res.modified) return { ok: true };
-    // Si el horario está ocupado por algo que se estaba cancelando o moviendo, se termina y se vuelve a intentar
-    const found = await findTurno(stores, id);
-    if (!found || !(await settleTurno(stores, id, found))) break;
-  }
-  return { error: "Ese horario ya fue reservado, elegí otro.", status: 409 };
+  return conAgenda(stores, id.slice(0, 10), async () => {
+    if (await pisaOtro(stores, id, rec)) return { error: PISADO, status: 409, pisado: true };
+    for (let i = 0; i < 3; i++) {
+      const res = await stores.turnos.setJSON(id, rec, { onlyIfNew: true });
+      if (res.modified) return { ok: true };
+      // Si el horario está ocupado por algo que se estaba cancelando o moviendo, se termina y se vuelve a intentar
+      const found = await findTurno(stores, id);
+      if (!found || !(await settleTurno(stores, id, found))) break;
+    }
+    return { error: "Ese horario ya fue reservado, elegí otro.", status: 409 };
+  });
 }
 
 // Deja armada la espera de pago: guarda hasta cuándo se espera y el link de Mercado Pago.
@@ -185,10 +233,15 @@ export async function rescheduleTurno(stores, cfg, id, { date, time }, { now = n
       ...rec, date, time, movedFrom: id, moves: (rec.moves || 0) + 1, reminderAt: null, movedAt: now.getTime(),
       status: rec.status === "confirmado" ? "confirmado" : "pendiente",
     };
-    const marca = { ...found.rec, moving: { to: newId, rec: moved } };
-    const res = await stores.turnos.setJSON(id, marca, { onlyIfMatch: found.etag });
-    if (!res.modified) { await pausa(i); continue; }
-    const r = await finishMove(stores, id, marca);
+    const r = await conAgenda(stores, date, async () => {
+      if (await pisaOtro(stores, newId, moved, id)) return { error: PISADO, status: 409 };
+      const marca = { ...found.rec, moving: { to: newId, rec: moved } };
+      const res = await stores.turnos.setJSON(id, marca, { onlyIfMatch: found.etag });
+      if (!res.modified) return { again: true };
+      return finishMove(stores, id, marca);
+    });
+    if (r.again) { await pausa(i); continue; }
+    if (r.error) return r;
     if (r.taken) return { error: "Ese horario ya está ocupado.", status: 409 };
     return { id: newId, rec: moved };
   }
@@ -318,7 +371,9 @@ async function applyPaymentOnce(stores, pay, now) {
     // Pagó después de que se liberó el horario: si sigue libre, se lo devolvemos confirmado
     const { cancelReason, canceledAt, ...base } = arc;
     const revived = { ...base, status: "confirmado", deposit: { ...arc.deposit, paid: true, paidAt: now, method: "mercadopago", paymentId: pid, review: null } };
-    const res = await stores.turnos.setJSON(ref.id, revived, { onlyIfNew: true });
+    const res = await conAgenda(stores, ref.id.slice(0, 10), async () =>
+      (await pisaOtro(stores, ref.id, revived)) ? { modified: false } : stores.turnos.setJSON(ref.id, revived, { onlyIfNew: true }));
+    if (res.conflict) return { conflict: true };
     if (res.modified) {
       await stores.archivo.delete(aKey);
       return { outcome: "revived", turno: revived };

@@ -1,6 +1,6 @@
 import { NEGOCIO } from "../shared/negocio.mjs";
 import {
-  TZ, bookableDays, parseKey, dowOf, timesForDow, slotMs, slotId, pad, money, depositAmount,
+  TZ, bookableDays, parseKey, dowOf, timesForDow, slotMs, slotId, pad, money, depositAmount, isFree,
 } from "../shared/rules.mjs";
 import { local } from "../core/dom.js";
 
@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const DN = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const MN = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
-let cfg = null, svc = null, day = null, time = null, taken = new Set();
+let cfg = null, svc = null, day = null, time = null, busy = [];
 
 // Una clave por intento de reserva: si se reintenta la misma (se cortó internet), el servidor la reconoce como propia
 const INTENTO_KEY = "turno_intento_v1";
@@ -21,8 +21,8 @@ const claveDeIntento = (huella, slot) => {
   return intento.id;
 };
 const olvidarIntento = () => { intento = null; local.del(INTENTO_KEY); };
-// El horario de un intento sin respuesta se puede volver a elegir aunque figure ocupado (puede ser el propio)
-const ocupado = (slot) => taken.has(slot) && slot !== intento?.slot;
+// ¿El trabajo elegido pisa a otro turno? El de un intento sin respuesta no cuenta (puede ser el propio).
+const ocupado = (date, t) => !isFree(busy.filter((o) => o.id !== intento?.slot), date, t, svc?.min || 1);
 
 function mk(txt, sub) {
   const b = document.createElement("button");
@@ -50,7 +50,7 @@ function choose(container, btn) {
 function drawServices() {
   for (const s of cfg.services) {
     const b = mk(s.n, s.price > 0 ? money(s.price) : "");
-    b.onclick = () => { svc = s; choose($("svc"), b); payNote(); };
+    b.onclick = () => { svc = s; choose($("svc"), b); payNote(); drawTimes(); };
     $("svc").appendChild(b);
   }
 }
@@ -71,12 +71,12 @@ function drawTimes() {
   if (!day) return;
   for (const t of timesForDow(cfg, dowOf(day))) {
     const b = mk(t);
-    b.disabled = ocupado(slotId(day, t)) || slotMs(day, t) <= Date.now();
+    b.disabled = ocupado(day, t) || slotMs(day, t) <= Date.now();
     if (t === time && !b.disabled) { b.classList.add("on"); b.setAttribute("aria-pressed", "true"); }
     b.onclick = () => { time = t; choose(box, b); };
     box.appendChild(b);
   }
-  if (time && ocupado(slotId(day, time))) time = null;
+  if (time && ocupado(day, time)) time = null;
 }
 
 // Horarios ocupados: se consultan al abrir, cada minuto y al volver a la pestaña
@@ -84,7 +84,7 @@ async function loadTaken() {
   try {
     const r = await fetch("/api/turnos", { cache: "no-store" });
     if (!r.ok) throw new Error();
-    taken = new Set((await r.json()).taken);
+    busy = (await r.json()).busy;
   } catch { /* si falla, el servidor igual impide el doble turno al reservar */ }
   drawTimes();
 }
@@ -156,7 +156,8 @@ $("go").onclick = async () => {
     if (r.status === 429) return setErr(j.error || "Demasiados intentos seguidos. Esperá un minuto y probá de nuevo.");
     if (r.status === 409) {
       olvidarIntento();
-      taken.add(slotId(day, time)); time = null; drawTimes();
+      busy.push({ id: slotId(day, time), min: 1 }); time = null; drawTimes();
+      loadTaken(); // trae cuánto dura el turno que se cruzó
       return setErr(j.error || "Ese horario ya fue reservado, elegí otro.");
     }
     if (!r.ok) return setErr(j.error || "No pudimos reservar. Probá de nuevo en un momento.");
